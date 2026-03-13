@@ -1,0 +1,25 @@
+.map-view {
+  width: 100%;
+  height: 100%;
+}
+
+.map-view .maplibregl-popup-content {
+  padding: 0.75rem 0.85rem;
+  border-radius: 0.9rem;
+}
+
+.map-popup-content {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.map-popup-content p {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.map-reset-control {
+  width: auto !important;
+  padding-inline: 0.8rem !important;
+  font-size: 0.85rem;
+}
