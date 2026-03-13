@@ -24,26 +24,37 @@ export const INCIDENTS_SOURCE_ID = "tomtom-incidents-source";
 export const INCIDENTS_LINE_LAYER_ID = "tomtom-incidents-lines";
 export const INCIDENTS_POINT_LAYER_ID = "tomtom-incidents-points";
 
+export const INCIDENTS_QUERY_FIELDS_MINIMAL = `
+{
+  incidents{
+    type,
+    geometry{type,coordinates},
+    properties{iconCategory}
+  }
+}`.replace(/\s+/g, "");
+
 export const INCIDENTS_QUERY_FIELDS = `
-incidents{
-  type,
-  geometry{type,coordinates},
-  properties{
-    id,
-    iconCategory,
-    magnitudeOfDelay,
-    events{description,code,iconCategory},
-    startTime,
-    endTime,
-    from,
-    to,
-    length,
-    delay,
-    roadNumbers,
-    timeValidity,
-    probabilityOfOccurrence,
-    numberOfReports,
-    lastReportTime
+{
+  incidents{
+    type,
+    geometry{type,coordinates},
+    properties{
+      id,
+      iconCategory,
+      magnitudeOfDelay,
+      events{description,code,iconCategory},
+      startTime,
+      endTime,
+      from,
+      to,
+      length,
+      delay,
+      roadNumbers,
+      timeValidity,
+      probabilityOfOccurrence,
+      numberOfReports,
+      lastReportTime
+    }
   }
 }`.replace(/\s+/g, "");
 

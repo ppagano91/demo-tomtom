@@ -80,6 +80,12 @@ export interface TomTomIncidentEvent {
   iconCategory?: number
 }
 
+export interface TomTomIncidentAci {
+  probabilityOfOccurrence?: string
+  numberOfReports?: number
+  lastReportTime?: string
+}
+
 export interface TomTomIncidentProperties {
   id: string
   iconCategory?: number
@@ -96,6 +102,7 @@ export interface TomTomIncidentProperties {
   probabilityOfOccurrence?: string
   numberOfReports?: number
   lastReportTime?: string
+  aci?: TomTomIncidentAci | null
 }
 
 export type TrafficIncidentGeometry = Point | LineString
@@ -107,6 +114,13 @@ export type TrafficIncidentFeatureCollection = FeatureCollection<
 
 export interface TomTomIncidentDetailsResponse {
   incidents: TrafficIncidentFeature[]
+}
+
+export interface TomTomIncidentFieldTestResult {
+  fields: string
+  ok: boolean
+  status: number
+  body: string
 }
 
 export interface TomTomApiError {

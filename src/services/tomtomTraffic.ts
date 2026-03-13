@@ -1,6 +1,7 @@
 import type { MapBounds, MapPoint } from "../types/map";
 import type {
   TomTomApiError,
+  TomTomIncidentFieldTestResult,
   TomTomFlowSegmentApiResponse,
   TomTomIncidentDetailsResponse,
   TrafficFlowSegment,
@@ -8,6 +9,7 @@ import type {
 } from "../types/tomtom";
 import {
   INCIDENTS_QUERY_FIELDS,
+  INCIDENTS_QUERY_FIELDS_MINIMAL,
   TOMTOM_API_KEY,
   hasTomTomApiKey,
 } from "./tomtomConfig";
@@ -45,6 +47,28 @@ async function fetchJson<T>(
   }
 
   return (await response.json()) as T;
+}
+
+export function buildIncidentDetailsUrl(
+  bounds: MapBounds,
+  fields = INCIDENTS_QUERY_FIELDS,
+) {
+  const params = new URLSearchParams({
+    key: TOMTOM_API_KEY,
+    bbox: `${bounds.west},${bounds.south},${bounds.east},${bounds.north}`,
+    fields,
+    language: "es-ES",
+    timeValidityFilter: "present",
+  });
+
+  return `${INCIDENT_DETAILS_BASE_URL}?${params.toString()}`;
+}
+
+export function logDecodedTomTomUrl(
+  url: string,
+  label = "TomTom Incident Details URL",
+) {
+  console.log(`${label}:`, decodeURIComponent(url));
 }
 
 export function buildFlowTilesUrl() {
@@ -103,15 +127,7 @@ export async function fetchIncidentDetails(
     throw new Error("Falta configurar VITE_TOMTOM_API_KEY.");
   }
 
-  const params = new URLSearchParams({
-    key: TOMTOM_API_KEY,
-    bbox: `${bounds.west},${bounds.south},${bounds.east},${bounds.north}`,
-    fields: INCIDENTS_QUERY_FIELDS,
-    language: "es-ES",
-    timeValidityFilter: "present",
-  });
-
-  const url = `${INCIDENT_DETAILS_BASE_URL}?${params.toString()}`;
+  const url = buildIncidentDetailsUrl(bounds);
   const payload = await fetchJson<TomTomIncidentDetailsResponse>(
     url,
     "No se pudieron cargar los incidentes.",
@@ -122,4 +138,50 @@ export async function fetchIncidentDetails(
     type: "FeatureCollection",
     features: payload.incidents ?? [],
   };
+}
+
+export async function testTomTomIncidentFields(
+  bounds: MapBounds,
+  signal?: AbortSignal,
+): Promise<TomTomIncidentFieldTestResult[]> {
+  if (!hasTomTomApiKey) {
+    throw new Error("Falta configurar VITE_TOMTOM_API_KEY.");
+  }
+
+  // Temporary helper to validate the contract incrementally when fields change.
+  const candidates = [
+    INCIDENTS_QUERY_FIELDS_MINIMAL,
+    "{incidents{properties{id}}}",
+    "{incidents{type,geometry{type,coordinates}}}",
+    "{incidents{type,properties{id,iconCategory}}}",
+    "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay}}}",
+    INCIDENTS_QUERY_FIELDS,
+    "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,code,iconCategory},startTime,endTime,from,to,length,delay,roadNumbers,timeValidity,aci{probabilityOfOccurrence,numberOfReports,lastReportTime}}}}",
+  ];
+
+  const results: TomTomIncidentFieldTestResult[] = [];
+
+  for (const fields of candidates) {
+    const url = buildIncidentDetailsUrl(bounds, fields);
+    logDecodedTomTomUrl(url, "TEST URL");
+
+    try {
+      const response = await fetch(url, { signal });
+      const body = await response.text();
+      const result = {
+        fields,
+        ok: response.ok,
+        status: response.status,
+        body,
+      };
+
+      console.log("FIELDS OK?", fields, response.status, body);
+      results.push(result);
+    } catch (error) {
+      console.error("FIELDS FAIL", fields, error);
+      throw error;
+    }
+  }
+
+  return results;
 }
