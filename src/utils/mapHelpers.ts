@@ -1,3 +1,4 @@
+import type { Polygon } from 'geojson'
 import maplibregl from 'maplibre-gl'
 import type { MapBounds, MapPoint, MapViewState } from '../types/map'
 import type { TrafficIncidentFeature } from '../types/tomtom'
@@ -49,6 +50,25 @@ export function mapLibreBoundsToTomTomBounds(bounds: maplibregl.LngLatBounds): M
     south: southWest.lat,
     east: northEast.lng,
     north: northEast.lat,
+  }
+}
+
+export function boundsToPolygonGeometry(bounds: MapBounds | null): Polygon | null {
+  if (!bounds) {
+    return null
+  }
+
+  return {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.south],
+        [bounds.east, bounds.north],
+        [bounds.west, bounds.north],
+        [bounds.west, bounds.south],
+      ],
+    ],
   }
 }
 

@@ -1,36 +1,54 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import maplibregl, { type GeoJSONSource } from 'maplibre-gl'
+import maplibregl, { type ExpressionSpecification, type GeoJSONSource } from 'maplibre-gl'
 import { useMap } from '../../hooks/useMap'
 import {
   FLOW_LAYER_ID,
   FLOW_SOURCE_ID,
+  HISTORICAL_LAYER_ID,
+  HISTORICAL_SOURCE_ID,
   INCIDENTS_LINE_LAYER_ID,
   INCIDENTS_POINT_LAYER_ID,
   INCIDENTS_SOURCE_ID,
 } from '../../services/tomtomConfig'
 import { buildFlowTilesUrl } from '../../services/tomtomTraffic'
-import type { MapPoint } from '../../types/map'
+import type { MapBounds, MapPoint } from '../../types/map'
+import type {
+  HistoricalSegmentFeature,
+  HistoricalSegmentFeatureCollection,
+  HistoricalVisualizationMetric,
+  TrafficMode,
+} from '../../types/tomtomHistorical'
 import type {
   SearchResultItem,
   TrafficIncidentFeature,
   TrafficIncidentFeatureCollection,
 } from '../../types/tomtom'
-import { buildIncidentPopupText } from '../../utils/formatters'
-import { featureCenter, toMapCenter } from '../../utils/mapHelpers'
+import { buildHistoricalPopupText, buildIncidentPopupText } from '../../utils/formatters'
+import { featureCenter, mapLibreBoundsToTomTomBounds, toMapCenter } from '../../utils/mapHelpers'
 import './MapView.css'
 
 interface MapViewProps {
+  mode: TrafficMode
   flowVisible: boolean
   incidentsVisible: boolean
   incidentsData: TrafficIncidentFeatureCollection
+  historicalData: HistoricalSegmentFeatureCollection
+  historicalMetric: HistoricalVisualizationMetric
   lastClickedPoint: MapPoint | null
   selectedSearchResult: SearchResultItem | null
   onIncidentSelect: (incident: TrafficIncidentFeature) => void
+  onHistoricalFeatureSelect: (feature: HistoricalSegmentFeature | null) => void
   onMapClick: (point: MapPoint, zoom: number) => void
   onMapReady: (map: maplibregl.Map | null) => void
+  onViewportBoundsChange: (bounds: MapBounds) => void
 }
 
 const EMPTY_INCIDENTS: TrafficIncidentFeatureCollection = {
+  type: 'FeatureCollection',
+  features: [],
+}
+
+const EMPTY_HISTORICAL: HistoricalSegmentFeatureCollection = {
   type: 'FeatureCollection',
   features: [],
 }
@@ -48,19 +66,119 @@ function createPopupContent(lines: string[]) {
   return container
 }
 
+function getHistoricalFeatureCenter(feature: HistoricalSegmentFeature): [number, number] {
+  const coordinates = feature.geometry.coordinates
+  const middlePoint = coordinates[Math.floor(coordinates.length / 2)]
+  return middlePoint as [number, number]
+}
+
+function getHistoricalColorExpression(metric: HistoricalVisualizationMetric) {
+  switch (metric) {
+    case 'averageSpeed':
+      return [
+        'interpolate',
+        ['linear'],
+        ['coalesce', ['get', 'averageSpeed'], 0],
+        0,
+        '#991b1b',
+        15,
+        '#dc2626',
+        30,
+        '#f59e0b',
+        50,
+        '#84cc16',
+        80,
+        '#16a34a',
+      ]
+    case 'averageTravelTime':
+      return [
+        'interpolate',
+        ['linear'],
+        ['coalesce', ['get', 'averageTravelTime'], 0],
+        0,
+        '#16a34a',
+        60,
+        '#84cc16',
+        180,
+        '#f59e0b',
+        300,
+        '#dc2626',
+        600,
+        '#991b1b',
+      ]
+    case 'sampleSize':
+      return [
+        'interpolate',
+        ['linear'],
+        ['coalesce', ['get', 'sampleSize'], 0],
+        0,
+        '#cbd5e1',
+        10,
+        '#93c5fd',
+        50,
+        '#3b82f6',
+        200,
+        '#1d4ed8',
+      ]
+    case 'travelTimeRatio':
+      return [
+        'interpolate',
+        ['linear'],
+        ['coalesce', ['get', 'travelTimeRatio'], 1],
+        1,
+        '#16a34a',
+        1.2,
+        '#84cc16',
+        1.5,
+        '#f59e0b',
+        2,
+        '#dc2626',
+        3,
+        '#991b1b',
+      ]
+    default:
+      return '#2563eb'
+  }
+}
+
+function getHistoricalWidthExpression() {
+  return [
+    'interpolate',
+    ['linear'],
+    ['coalesce', ['get', 'normalizedSampleSize'], 0],
+    0,
+    2,
+    0.25,
+    3,
+    0.5,
+    4,
+    1,
+    6,
+  ]
+}
+
+function asExpression(value: string | unknown[]) {
+  return value as ExpressionSpecification
+}
+
 export function MapView({
+  mode,
   flowVisible,
   incidentsVisible,
   incidentsData,
+  historicalData,
+  historicalMetric,
   lastClickedPoint,
   selectedSearchResult,
   onIncidentSelect,
+  onHistoricalFeatureSelect,
   onMapClick,
   onMapReady,
+  onViewportBoundsChange,
 }: MapViewProps) {
   const { containerRef, map } = useMap()
   const [layersReady, setLayersReady] = useState(false)
-  const incidentPopupRef = useRef<maplibregl.Popup | null>(null)
+  const popupRef = useRef<maplibregl.Popup | null>(null)
   const searchMarkerRef = useRef<maplibregl.Marker | null>(null)
   const clickMarkerRef = useRef<maplibregl.Marker | null>(null)
 
@@ -68,10 +186,37 @@ export function MapView({
     () => new Map(incidentsData.features.map((feature) => [feature.properties.id, feature])),
     [incidentsData],
   )
+  const historicalById = useMemo(
+    () =>
+      new Map(
+        historicalData.features.map((feature) => [
+          String(feature.id ?? feature.properties.segmentId),
+          feature,
+        ]),
+      ),
+    [historicalData],
+  )
 
   useEffect(() => {
     onMapReady(map)
   }, [map, onMapReady])
+
+  useEffect(() => {
+    if (!map) {
+      return
+    }
+
+    const publishBounds = () => {
+      onViewportBoundsChange(mapLibreBoundsToTomTomBounds(map.getBounds()))
+    }
+
+    publishBounds()
+    map.on('moveend', publishBounds)
+
+    return () => {
+      map.off('moveend', publishBounds)
+    }
+  }, [map, onViewportBoundsChange])
 
   useEffect(() => {
     if (!map) {
@@ -155,6 +300,26 @@ export function MapView({
         })
       }
 
+      if (!map.getSource(HISTORICAL_SOURCE_ID)) {
+        map.addSource(HISTORICAL_SOURCE_ID, {
+          type: 'geojson',
+          data: EMPTY_HISTORICAL,
+        })
+      }
+
+      if (!map.getLayer(HISTORICAL_LAYER_ID)) {
+        map.addLayer({
+          id: HISTORICAL_LAYER_ID,
+          type: 'line',
+          source: HISTORICAL_SOURCE_ID,
+          paint: {
+            'line-color': asExpression(getHistoricalColorExpression(historicalMetric)),
+            'line-width': asExpression(getHistoricalWidthExpression()),
+            'line-opacity': 0.9,
+          },
+        })
+      }
+
       setLayersReady(true)
     }
 
@@ -168,16 +333,36 @@ export function MapView({
     return () => {
       map.off('load', ensureLayers)
     }
-  }, [map])
+  }, [historicalMetric, map])
 
   useEffect(() => {
     if (!map || !layersReady) {
       return
     }
 
-    const source = map.getSource(INCIDENTS_SOURCE_ID) as GeoJSONSource | undefined
-    source?.setData(incidentsData)
-  }, [incidentsData, layersReady, map])
+    const incidentsSource = map.getSource(INCIDENTS_SOURCE_ID) as GeoJSONSource | undefined
+    incidentsSource?.setData(incidentsData)
+
+    const historicalSource = map.getSource(HISTORICAL_SOURCE_ID) as GeoJSONSource | undefined
+    historicalSource?.setData(historicalData)
+  }, [historicalData, incidentsData, layersReady, map])
+
+  useEffect(() => {
+    if (!map || !layersReady || !map.getLayer(HISTORICAL_LAYER_ID)) {
+      return
+    }
+
+    map.setPaintProperty(
+      HISTORICAL_LAYER_ID,
+      'line-color',
+      asExpression(getHistoricalColorExpression(historicalMetric)),
+    )
+    map.setPaintProperty(
+      HISTORICAL_LAYER_ID,
+      'line-width',
+      asExpression(getHistoricalWidthExpression()),
+    )
+  }, [historicalMetric, layersReady, map])
 
   useEffect(() => {
     if (!map || !layersReady) {
@@ -203,7 +388,19 @@ export function MapView({
         incidentsVisible ? 'visible' : 'none',
       )
     }
-  }, [flowVisible, incidentsVisible, layersReady, map])
+
+    if (map.getLayer(HISTORICAL_LAYER_ID)) {
+      map.setLayoutProperty(
+        HISTORICAL_LAYER_ID,
+        'visibility',
+        mode === 'historical' ? 'visible' : 'none',
+      )
+    }
+  }, [flowVisible, incidentsVisible, layersReady, map, mode])
+
+  useEffect(() => {
+    popupRef.current?.remove()
+  }, [mode])
 
   useEffect(() => {
     if (!map || !layersReady) {
@@ -219,6 +416,30 @@ export function MapView({
     }
 
     const handleMapClick = (event: maplibregl.MapMouseEvent) => {
+      if (mode === 'historical') {
+        const renderedFeatures = map.queryRenderedFeatures(event.point, {
+          layers: [HISTORICAL_LAYER_ID],
+        })
+        const featureId = renderedFeatures[0]?.id ?? renderedFeatures[0]?.properties?.segmentId
+        if (featureId) {
+          const historicalFeature = historicalById.get(String(featureId))
+          if (historicalFeature) {
+            onHistoricalFeatureSelect(historicalFeature)
+            const popup = popupRef.current ?? new maplibregl.Popup({ offset: 16 })
+            popup
+              .setLngLat(getHistoricalFeatureCenter(historicalFeature))
+              .setDOMContent(createPopupContent(buildHistoricalPopupText(historicalFeature.properties)))
+              .addTo(map)
+            popupRef.current = popup
+            return
+          }
+        }
+
+        popupRef.current?.remove()
+        onHistoricalFeatureSelect(null)
+        return
+      }
+
       if (incidentsVisible) {
         const renderedFeatures = map.queryRenderedFeatures(event.point, {
           layers: [INCIDENTS_LINE_LAYER_ID, INCIDENTS_POINT_LAYER_ID],
@@ -228,12 +449,12 @@ export function MapView({
           const incident = incidentsById.get(String(incidentId))
           if (incident) {
             onIncidentSelect(incident)
-            const popup = incidentPopupRef.current ?? new maplibregl.Popup({ offset: 16 })
+            const popup = popupRef.current ?? new maplibregl.Popup({ offset: 16 })
             popup
               .setLngLat(featureCenter(incident))
               .setDOMContent(createPopupContent(buildIncidentPopupText(incident)))
               .addTo(map)
-            incidentPopupRef.current = popup
+            popupRef.current = popup
             return
           }
         }
@@ -250,18 +471,32 @@ export function MapView({
 
     map.on('mouseenter', INCIDENTS_LINE_LAYER_ID, handlePointerEnter)
     map.on('mouseenter', INCIDENTS_POINT_LAYER_ID, handlePointerEnter)
+    map.on('mouseenter', HISTORICAL_LAYER_ID, handlePointerEnter)
     map.on('mouseleave', INCIDENTS_LINE_LAYER_ID, handlePointerLeave)
     map.on('mouseleave', INCIDENTS_POINT_LAYER_ID, handlePointerLeave)
+    map.on('mouseleave', HISTORICAL_LAYER_ID, handlePointerLeave)
     map.on('click', handleMapClick)
 
     return () => {
       map.off('mouseenter', INCIDENTS_LINE_LAYER_ID, handlePointerEnter)
       map.off('mouseenter', INCIDENTS_POINT_LAYER_ID, handlePointerEnter)
+      map.off('mouseenter', HISTORICAL_LAYER_ID, handlePointerEnter)
       map.off('mouseleave', INCIDENTS_LINE_LAYER_ID, handlePointerLeave)
       map.off('mouseleave', INCIDENTS_POINT_LAYER_ID, handlePointerLeave)
+      map.off('mouseleave', HISTORICAL_LAYER_ID, handlePointerLeave)
       map.off('click', handleMapClick)
     }
-  }, [incidentsById, incidentsVisible, layersReady, map, onIncidentSelect, onMapClick])
+  }, [
+    historicalById,
+    incidentsById,
+    incidentsVisible,
+    layersReady,
+    map,
+    mode,
+    onHistoricalFeatureSelect,
+    onIncidentSelect,
+    onMapClick,
+  ])
 
   useEffect(() => {
     if (!map) {

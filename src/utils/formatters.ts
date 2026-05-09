@@ -1,4 +1,8 @@
 import type { SearchResultItem, TrafficFlowSegment, TrafficIncidentFeature } from '../types/tomtom'
+import type {
+  HistoricalSegmentProperties,
+  HistoricalVisualizationMetric,
+} from '../types/tomtomHistorical'
 
 const incidentCategoryLabels: Record<number, string> = {
   1: 'Accidente',
@@ -20,6 +24,14 @@ export function formatSpeed(value?: number) {
   }
 
   return `${value} km/h`
+}
+
+export function formatCount(value?: number) {
+  if (typeof value !== 'number') {
+    return 'Sin dato'
+  }
+
+  return value.toLocaleString('es-AR')
 }
 
 export function formatSeconds(value?: number) {
@@ -51,6 +63,14 @@ export function formatConfidence(value?: number) {
   }
 
   return `${Math.round(value * 100)}%`
+}
+
+export function formatRatio(value?: number) {
+  if (typeof value !== 'number') {
+    return 'Sin dato'
+  }
+
+  return `${value.toFixed(2)}x`
 }
 
 export function formatRoadClosure(value?: boolean) {
@@ -115,5 +135,48 @@ export function buildFlowSummaryLines(segmentData: TrafficFlowSegment) {
     `Tiempo libre: ${formatSeconds(segmentData.freeFlowTravelTime)}`,
     `Confianza: ${formatConfidence(segmentData.confidence)}`,
     `Corte de calle: ${formatRoadClosure(segmentData.roadClosure)}`,
+  ]
+}
+
+export function getHistoricalMetricLabel(metric: HistoricalVisualizationMetric) {
+  switch (metric) {
+    case 'averageSpeed':
+      return 'Velocidad promedio'
+    case 'averageTravelTime':
+      return 'Tiempo de viaje'
+    case 'sampleSize':
+      return 'Sample size'
+    case 'travelTimeRatio':
+      return 'Congestion relativa'
+    default:
+      return metric
+  }
+}
+
+export function formatHistoricalMetricValue(
+  metric: HistoricalVisualizationMetric,
+  properties: HistoricalSegmentProperties,
+) {
+  switch (metric) {
+    case 'averageSpeed':
+      return formatSpeed(properties.averageSpeed)
+    case 'averageTravelTime':
+      return formatSeconds(properties.averageTravelTime)
+    case 'sampleSize':
+      return formatCount(properties.sampleSize)
+    case 'travelTimeRatio':
+      return formatRatio(properties.travelTimeRatio)
+    default:
+      return 'Sin dato'
+  }
+}
+
+export function buildHistoricalPopupText(properties: HistoricalSegmentProperties) {
+  return [
+    `Calle: ${properties.streetName || 'Sin nombre'}`,
+    `Velocidad promedio: ${formatSpeed(properties.averageSpeed)}`,
+    `Tiempo de viaje: ${formatSeconds(properties.averageTravelTime)}`,
+    `Sample size: ${formatCount(properties.sampleSize)}`,
+    `Congestion relativa: ${formatRatio(properties.travelTimeRatio)}`,
   ]
 }

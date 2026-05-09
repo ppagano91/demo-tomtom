@@ -39,7 +39,7 @@ function readLayerVisibility(): LayerVisibilityState {
   }
 }
 
-export function useTomTomTraffic(map: MapLibreMap | null) {
+export function useTomTomTraffic(map: MapLibreMap | null, enabled = true) {
   const incidentsAbortRef = useRef<AbortController | null>(null)
   const segmentAbortRef = useRef<AbortController | null>(null)
   const [layerVisibility, setLayerVisibility] = useState<LayerVisibilityState>(readLayerVisibility)
@@ -57,7 +57,7 @@ export function useTomTomTraffic(map: MapLibreMap | null) {
   }, [layerVisibility])
 
   const loadIncidents = useCallback(async () => {
-    if (!map || !layerVisibility.incidents) {
+    if (!enabled || !map || !layerVisibility.incidents) {
       setIncidents(EMPTY_INCIDENTS)
       setIncidentsLoading(false)
       setIncidentsError(null)
@@ -94,7 +94,7 @@ export function useTomTomTraffic(map: MapLibreMap | null) {
     } finally {
       setIncidentsLoading(false)
     }
-  }, [layerVisibility.incidents, map])
+  }, [enabled, layerVisibility.incidents, map])
 
   useEffect(() => {
     if (!map) {
@@ -113,9 +113,32 @@ export function useTomTomTraffic(map: MapLibreMap | null) {
     }
   }, [loadIncidents, map])
 
+  useEffect(() => {
+    if (enabled) {
+      return
+    }
+
+    incidentsAbortRef.current?.abort()
+    segmentAbortRef.current?.abort()
+    setIncidents(EMPTY_INCIDENTS)
+    setIncidentsLoading(false)
+    setIncidentsError(null)
+    setSelectedIncident(null)
+    setSegmentData(null)
+    setSegmentLoading(false)
+    setSegmentError(null)
+    setLastClickedPoint(null)
+  }, [enabled])
+
   const fetchSegmentForPoint = useCallback(
     async (point: MapPoint, zoom: number) => {
       setLastClickedPoint(point)
+
+      if (!enabled) {
+        setSegmentData(null)
+        setSegmentError(null)
+        return
+      }
 
       if (!hasTomTomApiKey) {
         setSegmentData(null)
@@ -147,7 +170,7 @@ export function useTomTomTraffic(map: MapLibreMap | null) {
         setSegmentLoading(false)
       }
     },
-    [],
+    [enabled],
   )
 
   const toggleLayer = useCallback((layer: keyof LayerVisibilityState) => {
